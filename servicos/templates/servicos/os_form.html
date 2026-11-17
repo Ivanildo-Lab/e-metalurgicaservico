@@ -678,6 +678,23 @@
 
 {% block scripts %}
 <script>
+// Proteção contra duplo clique/reenvio: desabilita os botões de submit
+// ao enviar o form e os reabilita ao voltar para a página (bfcache).
+document.addEventListener('submit', function(e) {
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var btns = form.querySelectorAll('button[type="submit"]');
+    btns.forEach(function(b) { b.disabled = true; });
+    setTimeout(function() {
+        btns.forEach(function(b) { b.disabled = false; });
+    }, 4000);
+});
+window.addEventListener('pageshow', function() {
+    document.querySelectorAll('button[type="submit"]:disabled').forEach(function(b) {
+        b.disabled = false;
+    });
+});
+
 function toggleClienteAvulso(marcar) {
     const blocoCadastro = document.getElementById('bloco-cliente-cadastro');
     const blocoAvulso = document.getElementById('bloco-cliente-avulso');

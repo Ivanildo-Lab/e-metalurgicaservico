@@ -1,7 +1,8 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.utils import timezone
 from core.decorators import permission_required_module
 from django.contrib import messages
 from django.db import transaction
@@ -194,6 +195,28 @@ def nova_os(request):
         if form.is_valid():
             obj = form.save(commit=False)
             obj.empresa = request.user.empresa
+
+            # Proteção contra duplo envio (duplo clique / reenvio do navegador):
+            # se uma OS com os MESMOS dados já foi criada nos últimos 60s,
+            # reabre a existente em vez de criar uma duplicata idêntica.
+            duplicada = OrdemServico.objects.filter(
+                empresa=obj.empresa,
+                data_entrada=obj.data_entrada,
+                data_prevista=obj.data_prevista,
+                descricao_geral=obj.descricao_geral,
+                cadastro_id=obj.cadastro_id,
+                cliente_avulso=obj.cliente_avulso or '',
+                observacoes=obj.observacoes or '',
+                created_at__gte=timezone.now() - timedelta(seconds=60),
+            ).order_by('-id').first()
+            if duplicada:
+                messages.warning(
+                    request,
+                    f"OS {duplicada.numero} foi criada há instantes com os mesmos dados. "
+                    f"Abrindo a OS existente em vez de duplicar."
+                )
+                return redirect('servicos:editar_os', id=duplicada.id)
+
             obj.save()
             messages.success(request, f"OS {obj.numero} criada com sucesso! Agora adicione os serviços.")
             return redirect('servicos:editar_os', id=obj.id)
@@ -1392,6 +1415,17 @@ def gerar_os_de_orcamento(request, id):
         return redirect('servicos:detalhe_orcamento', id=orcamento.id)
 
     with transaction.atomic():
+        # Proteção contra duplo clique: só importa se ainda estiver PENDENTE.
+        # O UPDATE condicional é atômico - apenas 1 requisição consegue o flip.
+        if not Orcamento.objects.filter(
+            id=orcamento.id, status='PENDENTE'
+        ).update(status='IMPORTADO'):
+            messages.error(
+                request,
+                f"O orçamento {orcamento.numero} já gerou uma OS."
+            )
+            return redirect('servicos:detalhe_orcamento', id=orcamento.id)
+
         # Criar OS com dados do orçamento
         os_obj = OrdemServico(
             empresa=request.user.empresa,
@@ -1412,10 +1446,6 @@ def gerar_os_de_orcamento(request, id):
                 descricao=servico_orc.descricao,
                 valor=servico_orc.valor,
             )
-
-        # Marcar orçamento como IMPORTADO
-        orcamento.status = 'IMPORTADO'
-        orcamento.save(update_fields=['status'])
 
     messages.success(
         request,

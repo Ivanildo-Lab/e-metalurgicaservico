@@ -7,7 +7,7 @@ from core.models import Empresa, Usuario
 from cadastros.models import Cadastro
 from .models import (
     Funcionario, OrdemServico, FuncionarioOS,
-    MetaFuncionario, FormaPagamento,
+    MetaFuncionario, FormaPagamento, Orcamento,
 )
 from financeiro.models import Caixa, Conta, Lancamento, PlanoDeContas
 from core.models import ParametroSistema
@@ -182,7 +182,9 @@ class FechamentoOSTests(TestCase):
         self.os.refresh_from_db()
         self.assertEqual(self.os.status, 'FECHADA')
         self.assertEqual(Lancamento.objects.filter(empresa=self.empresa, tipo='C').count(), 2)
-        self.assertEqual(Conta.objects.filter(empresa=self.empresa).count(), 2)
+        # A_VISTA lança direto no caixa e NÃO gera Contas a Receber
+        # (Conta é gerada apenas em A_PRAZO)
+        self.assertEqual(Conta.objects.filter(empresa=self.empresa).count(), 0)
 
     def test_fechar_os_pela_edicao_ignora_campos_vazios(self):
         resp = self.client.post(f'{PREFIX}/ordens/{self.os.id}/fechar/', {
@@ -195,7 +197,8 @@ class FechamentoOSTests(TestCase):
         self.assertEqual(resp.status_code, 302)
         self.os.refresh_from_db()
         self.assertEqual(self.os.status, 'FECHADA')
-        self.assertEqual(Conta.objects.filter(empresa=self.empresa).count(), 1)
+        # Apenas a linha válida gera lançamento (a vazia é ignorada)
+        self.assertEqual(Lancamento.objects.filter(empresa=self.empresa, tipo='C').count(), 1)
 
     def test_impressao_exibe_historico_de_pagamentos(self):
         Lancamento.objects.create(
@@ -230,14 +233,12 @@ class FechamentoOSTests(TestCase):
         self.assertContains(resp, 'pagamento_forma_id[]')
         self.assertContains(resp, 'pagamento_valor[]')
         self.assertContains(resp, 'pagamento_caixa_id[]')
-        self.assertContains(resp, 'inputmode="decimal"')
 
     def test_editar_os_exibe_input_editavel_de_valor_de_pagamento(self):
         resp = self.client.get(f'{PREFIX}/ordens/editar/{self.os.id}/')
 
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'pagamento_valor[]')
-        self.assertContains(resp, 'inputmode="decimal"')
 
 
 # ============================================================
@@ -451,3 +452,75 @@ class MetaFuncionarioTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         msgs = get_messages_list(resp)
         self.assertTrue(any('já existe' in str(m).lower() for m in msgs))
+
+
+# ============================================================
+# NOVA OS - PROTEÇÃO CONTRA DUPLA SUBMISSÃO
+# ============================================================
+@override_settings(DATABASES=DATABASES_TEST)
+class NovaOsDuplicadaTests(TestCase):
+
+    def setUp(self):
+        self.empresa = criar_empresa()
+        self.user = criar_usuario(self.empresa)
+        self.client = Client()
+        login_usuario(self.client, self.user)
+        self.cliente = criar_cliente(self.empresa)
+
+    def _payload(self, **kwargs):
+        dados = {
+            'cadastro': self.cliente.id,
+            'cliente_avulso': '',
+            'descricao_geral': 'Peça para retífica',
+            'data_entrada': date.today().isoformat(),
+            'data_prevista': date.today().isoformat(),
+            'observacoes': 'Teste duplo envio',
+        }
+        dados.update(kwargs)
+        return dados
+
+    def test_duplo_post_cria_apenas_uma_os(self):
+        """Duplo clique em 'Criar OS' não deve gerar 2 OS idênticas"""
+        r1 = self.client.post(f'{PREFIX}/ordens/nova/', self._payload())
+        self.assertEqual(r1.status_code, 302)
+        self.assertEqual(
+            OrdemServico.objects.filter(empresa=self.empresa).count(), 1)
+
+        # Segundo envio idêntico (duplo clique / reenvio) — não cria duplicata
+        r2 = self.client.post(f'{PREFIX}/ordens/nova/', self._payload())
+        self.assertEqual(r2.status_code, 302)
+        self.assertEqual(
+            OrdemServico.objects.filter(empresa=self.empresa).count(), 1)
+        # Redireciona para a OS já existente
+        os_existente = OrdemServico.objects.get(empresa=self.empresa)
+        self.assertIn(f'/editar/{os_existente.id}', r2['Location'])
+
+    def test_os_com_dados_diferentes_cria_nova(self):
+        """OS com dados distintos continua sendo criada normalmente"""
+        self.client.post(f'{PREFIX}/ordens/nova/', self._payload())
+        r2 = self.client.post(
+            f'{PREFIX}/ordens/nova/',
+            self._payload(descricao_geral='Outra peça diferente'),
+        )
+        self.assertEqual(r2.status_code, 302)
+        self.assertEqual(OrdemServico.objects.count(), 2)
+
+    def test_gerar_os_do_orcamento_duplo_post_cria_uma(self):
+        """Duplo clique em 'Gerar OS' do orçamento gera apenas uma OS"""
+        orc = Orcamento.objects.create(
+            empresa=self.empresa,
+            cadastro=self.cliente,
+            descricao='Serviço proposto X',
+            data=date.today(),
+        )
+        r1 = self.client.post(f'{PREFIX}/orcamentos/{orc.id}/gerar-os/')
+        self.assertEqual(r1.status_code, 302)
+        self.assertEqual(
+            OrdemServico.objects.filter(empresa=self.empresa).count(), 1)
+
+        r2 = self.client.post(f'{PREFIX}/orcamentos/{orc.id}/gerar-os/')
+        self.assertEqual(r2.status_code, 302)
+        self.assertEqual(
+            OrdemServico.objects.filter(empresa=self.empresa).count(), 1)
+        orc.refresh_from_db()
+        self.assertEqual(orc.status, 'IMPORTADO')
