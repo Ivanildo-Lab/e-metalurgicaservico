@@ -200,6 +200,14 @@
                                    class="text-green-500 hover:text-green-700 p-1" title="Finalizar OS">
                                     <i class="fa fa-check-circle"></i>
                                 </button>
+                                <form method="POST" action="{% url 'servicos:reabrir_os' os.id %}" class="inline">
+                                    {% csrf_token %}
+                                    <button type="submit"
+                                       onclick="return confirm('Reabrir a OS {{ os.numero }}? Ela voltará para o status ABERTA e você poderá corrigir os dados pendentes.')"
+                                       class="text-orange-500 hover:text-orange-700 p-1" title="Reabrir OS (Estornar Conclusão)">
+                                        <i class="fa fa-undo"></i>
+                                    </button>
+                                </form>
                                 {% endif %}
                                 {% if os.status == 'FECHADA' %}
                                 <a href="{% url 'servicos:imprimir_os' os.id %}" target="_blank"

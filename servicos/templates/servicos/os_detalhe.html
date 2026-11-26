@@ -30,6 +30,13 @@
                     <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-yellow-100 text-yellow-800">
                         <i class="fa fa-clock mr-1"></i> CONCLUÍDA
                     </span>
+                    <form method="POST" action="{% url 'servicos:reabrir_os' os.id %}" class="inline ml-2">
+                        {% csrf_token %}
+                        <button type="submit" onclick="return confirm('Reabrir esta OS? Ela voltará para o status ABERTA e você poderá corrigir os dados pendentes.')"
+                                class="bg-orange-500 hover:bg-orange-600 text-white px-3 py-1 rounded-full text-xs font-bold transition shadow-md">
+                            <i class="fa fa-undo mr-1"></i> Reabrir OS
+                        </button>
+                    </form>
                     {% elif os.status == 'FECHADA' %}
                     <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-green-100 text-green-800">
                         <i class="fa fa-lock mr-1"></i> FECHADA
@@ -324,6 +331,16 @@
                 <button type="submit" onclick="return confirm('Marcar esta OS como CONCLUÍDA?')"
                         class="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm">
                     <i class="fa fa-check mr-1"></i> Marcar como Concluída
+                </button>
+            </form>
+            {% endif %}
+
+            {% if os.status == 'CONCLUIDA' %}
+            <form method="POST" action="{% url 'servicos:reabrir_os' os.id %}" class="inline">
+                {% csrf_token %}
+                <button type="submit" onclick="return confirm('Reabrir esta OS? Ela voltará para o status ABERTA e você poderá corrigir os dados pendentes.')"
+                        class="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm">
+                    <i class="fa fa-undo mr-1"></i> Reabrir OS (Estornar Conclusão)
                 </button>
             </form>
             {% endif %}

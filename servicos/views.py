@@ -270,6 +270,7 @@ def editar_os(request, id):
 
     from django.urls import reverse
     desfechar_url = reverse('servicos:desfechar_os', args=[obj.id]) if obj.status == 'FECHADA' else ''
+    reabrir_url = reverse('servicos:reabrir_os', args=[obj.id]) if obj.status == 'CONCLUIDA' else ''
 
     return render(request, 'servicos/os_form.html', {
         'form': form,
@@ -290,6 +291,7 @@ def editar_os(request, id):
         'caixa_padrao_id': caixa_padrao_id,
         'formas_pagamento': formas_pagamento,
         'desfechar_url': desfechar_url,
+        'reabrir_url': reabrir_url,
     })
 
 
@@ -583,6 +585,55 @@ def concluir_os(request, id):
     os_obj.data_conclusao = date.today()
     os_obj.save()
     messages.success(request, f"OS {os_obj.numero} marcada como CONCLUÍDA! Agora o financeiro pode fechar.")
+    return redirect('servicos:editar_os', id=os_obj.id)
+
+
+@login_required
+@permission_required_module('servicos')
+def reabrir_os(request, id):
+    """Estorna a conclusão de uma OS: volta o status de CONCLUIDA para ABERTA.
+
+    Permite corrigir dados esquecidos depois que a OS foi concluída.
+    O financeiro só é gerado no FECHAMENTO, por isso aqui basta reverter
+    o status e a data de conclusão.
+    """
+    os_obj = get_object_or_404(OrdemServico, id=id, empresa=request.user.empresa)
+
+    if request.method != 'POST':
+        return redirect('servicos:editar_os', id=os_obj.id)
+
+    if os_obj.status != 'CONCLUIDA':
+        messages.error(request, "Somente OS CONCLUÍDAS podem ser reabertas.")
+        return redirect('servicos:editar_os', id=os_obj.id)
+
+    # Segurança: se a OS já gerou movimento financeiro, o estorno correto
+    # é o do fechamento (que remove contas/lançamentos) antes de reabrir.
+    contas_vinculadas = Conta.objects.filter(
+        empresa=request.user.empresa,
+        descricao__icontains=f"OS {os_obj.numero}"
+    )
+    lancamentos_vinculados = Lancamento.objects.filter(
+        empresa=request.user.empresa,
+        descricao__icontains=f"OS {os_obj.numero}"
+    )
+    if contas_vinculadas.exists() or lancamentos_vinculados.exists():
+        messages.error(
+            request,
+            f"A OS {os_obj.numero} possui lançamentos financeiros vinculados. "
+            f"Use primeiro 'Estornar Fechamento' e depois reabra a OS."
+        )
+        return redirect('servicos:editar_os', id=os_obj.id)
+
+    with transaction.atomic():
+        os_obj.status = 'ABERTA'
+        os_obj.data_conclusao = None
+        os_obj.save(update_fields=['status', 'data_conclusao'])
+
+    messages.success(
+        request,
+        f"OS {os_obj.numero} REABERTA com sucesso! Corrija os dados pendentes "
+        f"e conclua a OS novamente quando estiver tudo certo."
+    )
     return redirect('servicos:editar_os', id=os_obj.id)
 
 

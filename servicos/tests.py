@@ -524,3 +524,96 @@ class NovaOsDuplicadaTests(TestCase):
             OrdemServico.objects.filter(empresa=self.empresa).count(), 1)
         orc.refresh_from_db()
         self.assertEqual(orc.status, 'IMPORTADO')
+
+
+# ============================================================
+# REABRIR OS (ESTORNO DE CONCLUSÃO: CONCLUIDA -> ABERTA)
+# ============================================================
+@override_settings(DATABASES=DATABASES_TEST)
+class ReabrirOSTests(TestCase):
+
+    def setUp(self):
+        self.empresa = criar_empresa()
+        self.user = criar_usuario(self.empresa)
+        self.cliente = criar_cliente(self.empresa)
+        self.client = Client()
+        login_usuario(self.client, self.user)
+
+        self.os = OrdemServico.objects.create(
+            empresa=self.empresa, cadastro=self.cliente,
+            descricao_geral='Peça teste', data_entrada=date.today(),
+            status='CONCLUIDA', data_conclusao=date.today(),
+        )
+        self.os.servicos.create(descricao='Serviço', valor=150)
+
+    def test_reabrir_volta_para_aberta_e_limpa_data_conclusao(self):
+        resp = self.client.post(f'{PREFIX}/ordens/{self.os.id}/reabrir/')
+
+        self.assertEqual(resp.status_code, 302)
+        self.os.refresh_from_db()
+        self.assertEqual(self.os.status, 'ABERTA')
+        self.assertIsNone(self.os.data_conclusao)
+
+    def test_reabrir_exige_post(self):
+        resp = self.client.get(f'{PREFIX}/ordens/{self.os.id}/reabrir/')
+
+        self.assertEqual(resp.status_code, 302)
+        self.os.refresh_from_db()
+        self.assertEqual(self.os.status, 'CONCLUIDA')
+
+    def test_nao_reabre_os_aberta(self):
+        self.os.status = 'ABERTA'
+        self.os.data_conclusao = None
+        self.os.save()
+
+        resp = self.client.post(f'{PREFIX}/ordens/{self.os.id}/reabrir/')
+
+        self.assertEqual(resp.status_code, 302)
+        self.os.refresh_from_db()
+        self.assertEqual(self.os.status, 'ABERTA')
+        msgs = get_messages_list(resp)
+        self.assertTrue(any('concluídas' in str(m).lower() for m in msgs))
+
+    def test_bloqueia_reabrir_quando_existe_financeiro_vinculado(self):
+        plano = PlanoDeContas.objects.create(
+            empresa=self.empresa, nome='Receita', tipo='R', codigo='4.01'
+        )
+        Conta.objects.create(
+            empresa=self.empresa,
+            descricao=f'OS {self.os.numero} — Parcela 1/2',
+            plano_de_contas=plano,
+            cadastro=self.cliente,
+            valor=150,
+            data_vencimento=date.today(),
+            status='PENDENTE',
+        )
+
+        resp = self.client.post(f'{PREFIX}/ordens/{self.os.id}/reabrir/')
+
+        self.assertEqual(resp.status_code, 302)
+        self.os.refresh_from_db()
+        self.assertEqual(self.os.status, 'CONCLUIDA')
+        msgs = get_messages_list(resp)
+        self.assertTrue(any('estornar fechamento' in str(m).lower() for m in msgs))
+
+    def test_tela_de_edicao_exibe_botao_reabrir(self):
+        resp = self.client.get(f'{PREFIX}/ordens/editar/{self.os.id}/')
+        self.assertContains(resp, 'Reabrir OS')
+
+    def test_tela_de_detalhe_exibe_botao_reabrir(self):
+        resp = self.client.get(f'{PREFIX}/ordens/{self.os.id}/')
+        self.assertContains(resp, 'Reabrir OS')
+
+    def test_lista_exibe_botao_reabrir_para_os_concluida(self):
+        resp = self.client.get(f'{PREFIX}/ordens/')
+        self.assertContains(resp, 'Reabrir OS')
+
+    def test_fluxo_completo_concluir_e_reabrir(self):
+        """Após reabrir, a OS pode ser concluída novamente"""
+        self.client.post(f'{PREFIX}/ordens/{self.os.id}/reabrir/')
+        resp = self.client.post(f'{PREFIX}/ordens/{self.os.id}/concluir/')
+
+        self.assertEqual(resp.status_code, 302)
+        self.os.refresh_from_db()
+        self.assertEqual(self.os.status, 'CONCLUIDA')
+        self.assertIsNotNone(self.os.data_conclusao)

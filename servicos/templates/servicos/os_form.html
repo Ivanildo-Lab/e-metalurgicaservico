@@ -186,6 +186,15 @@
                             <span class="text-xs text-gray-500 ml-3">Remove os lançamentos financeiros e permite fechar novamente.</span>
                         </div>
                         {% endif %}
+                        {% if os.status == 'CONCLUIDA' %}
+                        <div class="mt-3 pt-3 border-t border-blue-200">
+                            <button type="button" onclick="reabrirOS()"
+                                    class="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-bold transition shadow-md">
+                                <i class="fa fa-undo mr-1"></i> Reabrir OS (Estornar Conclusão)
+                            </button>
+                            <span class="text-xs text-gray-500 ml-3">Volta a OS para Aberta e permite corrigir os dados pendentes.</span>
+                        </div>
+                        {% endif %}
                     </div>
                     {% endif %}
 
@@ -428,6 +437,16 @@
                             <button type="submit" onclick="return confirm('Marcar esta OS como CONCLUÍDA?')"
                                     class="bg-yellow-500 hover:bg-yellow-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm">
                                 <i class="fa fa-check mr-1"></i> Marcar como Concluída
+                            </button>
+                        </form>
+                        {% endif %}
+
+                        {% if os.status == 'CONCLUIDA' %}
+                        <form method="POST" action="{% url 'servicos:reabrir_os' os.id %}" class="inline">
+                            {% csrf_token %}
+                            <button type="submit" onclick="return confirm('Reabrir esta OS? Ela voltará para o status ABERTA e você poderá corrigir os dados pendentes.')"
+                                    class="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm">
+                                <i class="fa fa-undo mr-1"></i> Reabrir OS (Estornar Conclusão)
                             </button>
                         </form>
                         {% endif %}
@@ -1084,6 +1103,23 @@ function estornarFechamento() {
     var form = document.createElement('form');
     form.method = 'POST';
     form.action = '{{ desfechar_url }}';
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
+    if (csrf) {
+        var input = document.createElement('input');
+        input.type = 'hidden';
+        input.name = 'csrfmiddlewaretoken';
+        input.value = csrf.value;
+        form.appendChild(input);
+    }
+    document.body.appendChild(form);
+    form.submit();
+}
+
+function reabrirOS() {
+    if (!confirm('Reabrir esta OS? Ela voltará para o status ABERTA e você poderá corrigir os dados pendentes.')) return;
+    var form = document.createElement('form');
+    form.method = 'POST';
+    form.action = '{{ reabrir_url }}';
     var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
     if (csrf) {
         var input = document.createElement('input');
